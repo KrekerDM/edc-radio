@@ -107,6 +107,8 @@ namespace EdcRadio
         private bool _loaded;
         private double _loadedAt;
         private int _errors;
+        private bool _deniedShown;
+        private bool _silentShown;
         private int _layerFailures;
         private string _presence = "";
         private long _presenceStart;
@@ -219,7 +221,9 @@ namespace EdcRadio
             System.Threading.SynchronizationContext ui = _ui;
             var worker = new System.Threading.Thread(() =>
             {
+                var watch = Stopwatch.StartNew();
                 var found = ReadLibrary(folder, custom);
+                Log.Write("library: " + found.Album.Count + " tracks, " + found.Custom.Count + " in CustomRadio, " + watch.ElapsedMilliseconds + " ms, from " + string.Join(" | ", Library.Sources(folder)));
                 try
                 {
                     ui.Post(_ => Loaded(id, quiet, found), null);
@@ -298,6 +302,18 @@ namespace EdcRadio
                 }
             }
             Publish();
+            if (!_deniedShown && _settings.Discord && _discord.Denied && _radio.Now != null && _radio.Heard > 0f)
+            {
+                _deniedShown = true;
+                Notice(T("discord denied"));
+                _noticeLeft = 6f;
+            }
+            if (!_silentShown && _radio.Silent && _radio.Ready)
+            {
+                _silentShown = true;
+                Notice(T("no device"));
+                _noticeLeft = 5f;
+            }
             if (_scan)
             {
                 if (_radio.Tape || Empty)

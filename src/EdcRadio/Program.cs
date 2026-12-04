@@ -36,6 +36,7 @@ namespace EdcRadio
             }
             catch (UnauthorizedAccessException)
             {
+                MessageBox.Show(Text.T("second admin"), "radio.exe", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             catch (WaitHandleCannotBeOpenedException)
@@ -48,6 +49,8 @@ namespace EdcRadio
 
         private static void Run(EventWaitHandle wake)
         {
+            Log.Enabled = true;
+            Log.Write("start " + Version + " on " + Environment.OSVersion + ", .NET " + Environment.Version + (Elevated() ? ", as administrator" : ""));
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) => Crash(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Crash(e.ExceptionObject as Exception);
@@ -77,6 +80,19 @@ namespace EdcRadio
                     waiter?.Unregister(null);
                     _form = null;
                 }
+            }
+        }
+
+        private static bool Elevated()
+        {
+            try
+            {
+                using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
+                    return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch (Exception e) when (e is System.Security.SecurityException || e is UnauthorizedAccessException)
+            {
+                return false;
             }
         }
 

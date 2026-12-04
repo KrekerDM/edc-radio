@@ -52,6 +52,7 @@ namespace EdcRadio
         private bool _closed;
         private volatile bool _stopping;
         private volatile bool _connected;
+        private volatile bool _denied;
         private volatile int _sent;
 
         public Discord(string clientId, string pipe = "discord-ipc-", int gap = 5000, int retry = 20000, int idle = 20000)
@@ -67,6 +68,8 @@ namespace EdcRadio
         }
 
         public bool Connected => _connected;
+
+        public bool Denied => _denied;
 
         public int Sent => _sent;
 
@@ -242,6 +245,7 @@ namespace EdcRadio
                             blockedUntil = Environment.TickCount64 + Rejected;
                             continue;
                         }
+                        if (!_connected) Log.Write("discord: connected");
                         _connected = true;
                         proven = false;
                         sent = null;
@@ -286,20 +290,35 @@ namespace EdcRadio
 
         private NamedPipeClientStream Connect()
         {
+            bool denied = false;
             for (int i = 0; i < 10 && !_stopping; i++)
             {
                 var pipe = new NamedPipeClientStream(".", _pipe + i, PipeDirection.InOut, PipeOptions.Asynchronous);
                 try
                 {
                     pipe.Connect(100);
+                    Note(false);
                     return pipe;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    denied = true;
+                    pipe.Dispose();
                 }
                 catch (Exception e) when (Lost(e))
                 {
                     pipe.Dispose();
                 }
             }
+            Note(denied);
             return null;
+        }
+
+        private void Note(bool denied)
+        {
+            if (_denied == denied) return;
+            _denied = denied;
+            Log.Write(denied ? "discord: no access to its pipe, Discord runs with other rights" : "discord: the pipe opens again");
         }
 
         private bool Greet(NamedPipeClientStream pipe, CancellationToken stop)

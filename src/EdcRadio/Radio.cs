@@ -1,31 +1,26 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text;
-using System.Windows.Media;
 
 namespace EdcRadio
 {
     internal sealed class Radio : IDisposable
     {
-        private const int NoiseRate = 22050;
-        private const int NoiseSamples = NoiseRate * 4;
+        private static readonly TimeSpan Catchup = TimeSpan.FromSeconds(5);
 
-        private readonly MediaPlayer _noise = new MediaPlayer();
+        private readonly Player _noise = new Player();
         private readonly List<Track> _album;
-        private MediaPlayer _music;
+        private Player _music;
         private Station _onAir;
         private int _liveIndex;
-        private TimeSpan? _seek;
         private int _tapeIndex;
         private long _sleepAt;
         private double _clock;
         private double _retryAt;
         private float _crackle;
         private int _failures;
-        private bool _noiseRetried;
         private bool _disposed;
+        private readonly HashSet<string> _reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public List<Station> Stations { get; }
         public float Frequency { get; private set; }
@@ -35,7 +30,9 @@ namespace EdcRadio
         public Track Now { get; private set; }
         public bool Ready { get; private set; }
         public Track Broken { get; private set; }
+        public Exception Problem { get; private set; }
         public int Errors { get; private set; }
+        public bool Silent => Now != null && _music.Silent;
         public int AlbumCount => _album.Count;
         public int TapeIndex => _tapeIndex;
         public Track TapeTrack => _album.Count > 0 ? _album[_tapeIndex % _album.Count] : null;
@@ -44,7 +41,7 @@ namespace EdcRadio
 
         public TimeSpan Length => Now == null ? TimeSpan.Zero
             : Now.Length > TimeSpan.Zero ? Now.Length
-            : _music.NaturalDuration.HasTimeSpan ? _music.NaturalDuration.TimeSpan : TimeSpan.Zero;
+            : _music.Length;
 
         public Station Tuned
         {
@@ -69,19 +66,8 @@ namespace EdcRadio
             Volume = Math.Max(0f, Math.Min(1f, volume));
             Paused = paused;
             _music = NewPlayer();
-            _noise.MediaEnded += (s, e) =>
-            {
-                if (_disposed) return;
-                _noise.Position = TimeSpan.Zero;
-                _noise.Play();
-            };
-            _noise.MediaFailed += (s, e) =>
-            {
-                if (_disposed || _noiseRetried) return;
-                _noiseRetried = true;
-                StartNoise(true);
-            };
-            StartNoise(false);
+            _noise.Open(() => new Source { Samples = new Static() });
+            _noise.Play();
         }
 
         public void Tune(float frequency)
@@ -130,7 +116,11 @@ namespace EdcRadio
             _failures = 0;
             _retryAt = 0;
             if (!Tape) _onAir = null;
-            else if (Now != null) _music.Play();
+            else if (Now != null)
+            {
+                Mix();
+                _music.Play();
+            }
             else PlayTape();
         }
 
@@ -188,53 +178,43 @@ namespace EdcRadio
                     Now = null;
                 }
             }
+            if (_crackle > 0f) _crackle -= dt;
+            Mix();
+        }
+
+        private void Mix()
+        {
             float left = SleepLeft;
             float fade = left > 0f && left < 10f ? left / 10f : 1f;
             float heard = Heard;
             float wobble = 1f - 0.35f * (1f - heard) * (0.5f + 0.5f * (float)Math.Sin(_clock * 3.1));
             float level = Volume * Volume * fade;
-            float crackle = 0f;
-            if (_crackle > 0f)
-            {
-                _crackle -= dt;
-                crackle = Math.Max(0f, _crackle / 0.35f);
-            }
-            _music.Volume = Paused ? 0 : level * heard * wobble * (1f - crackle);
-            _noise.Volume = Paused || Tape ? 0 : level * Math.Min(1f, 0.35f * (1f - heard) + 0.6f * crackle);
+            float crackle = _crackle > 0f ? _crackle / 0.35f : 0f;
+            _music.Volume = Paused ? 0f : level * heard * wobble * (1f - crackle);
+            _noise.Volume = Paused || Tape ? 0f : level * Math.Min(1f, 0.35f * (1f - heard) + 0.6f * crackle);
         }
 
-        private MediaPlayer NewPlayer()
+        private Player NewPlayer()
         {
-            var player = new MediaPlayer { Volume = 0 };
-            player.MediaOpened += (s, e) => Opened(player);
-            player.MediaEnded += (s, e) =>
+            var player = new Player { Volume = 0 };
+            player.Opened += () => Opened(player);
+            player.Ended += () =>
             {
                 if (Current(player)) Next();
             };
-            player.MediaFailed += (s, e) =>
+            player.Failed += () =>
             {
-                if (Current(player)) Failed();
+                if (Current(player)) Failed(player);
             };
             return player;
         }
 
-        private bool Current(MediaPlayer player) => !_disposed && player == _music;
+        private bool Current(Player player) => !_disposed && player == _music;
 
-        private void Opened(MediaPlayer player)
+        private void Opened(Player player)
         {
             if (!Current(player)) return;
             _failures = 0;
-            if (_seek.HasValue)
-            {
-                TimeSpan seek = _seek.Value;
-                if (player.NaturalDuration.HasTimeSpan)
-                {
-                    TimeSpan end = player.NaturalDuration.TimeSpan - TimeSpan.FromSeconds(1);
-                    if (seek > end) seek = end > TimeSpan.Zero ? end : TimeSpan.Zero;
-                }
-                player.Position = seek;
-            }
-            _seek = null;
             Ready = true;
         }
 
@@ -268,7 +248,7 @@ namespace EdcRadio
             int count = s.Tracks.Count;
             var (track, offset, index) = EdcRadio.Stations.LiveAt(s, DateTime.UtcNow);
             int ahead = ((index - _liveIndex) % count + count) % count;
-            if (ahead == 0 || ahead > count / 2)
+            if (ahead == 0 || ahead > count / 2 || (ahead == 1 && offset < Catchup))
             {
                 index = (_liveIndex + 1) % count;
                 track = s.Tracks[index];
@@ -278,12 +258,14 @@ namespace EdcRadio
             Play(track, offset);
         }
 
-        private void Failed()
+        private void Failed(Player player)
         {
             if (Now == null) return;
             _failures++;
             Errors++;
             Broken = Now;
+            Problem = player.Error;
+            if (_reported.Add(Now.Path)) Log.Write("cannot play " + Now.Path + ": " + Log.Describe(player.Error));
             Now = null;
             if (Tape)
             {
@@ -306,88 +288,22 @@ namespace EdcRadio
         {
             Now = track;
             Ready = false;
-            _seek = offset > TimeSpan.FromSeconds(1) ? offset : (TimeSpan?)null;
-            MediaPlayer old = _music;
+            Player old = _music;
             _music = NewPlayer();
             _music.Volume = old.Volume;
             old.Close();
-            _music.Open(new Uri(Path.GetFullPath(track.Path)));
+            _music.Open(track.Path, offset > TimeSpan.FromSeconds(1) ? offset : TimeSpan.Zero);
             if (!Paused) _music.Play();
-        }
-
-        private void StartNoise(bool fresh)
-        {
-            string noise = NoiseFile(fresh);
-            if (noise == null) return;
-            _noise.Volume = 0;
-            _noise.Open(new Uri(noise));
-            _noise.Play();
         }
 
         private static float Clamp(float f) =>
             (float)Math.Round(Math.Min(EdcRadio.Stations.Max, Math.Max(EdcRadio.Stations.Min, f)), 1);
 
-        private static string NoiseFile(bool fresh)
-        {
-            string path = Path.Combine(Path.GetTempPath(), "edc-radio-static-2.wav");
-            string temp = path + "." + Environment.ProcessId + ".tmp";
-            try
-            {
-                var existing = new FileInfo(path);
-                if (!fresh && existing.Exists && existing.Length == 44 + NoiseSamples * 2) return path;
-                var rnd = new Random(7);
-                using (var w = new BinaryWriter(File.Create(temp)))
-                {
-                    w.Write(Encoding.ASCII.GetBytes("RIFF"));
-                    w.Write(36 + NoiseSamples * 2);
-                    w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
-                    w.Write(16);
-                    w.Write((short)1);
-                    w.Write((short)1);
-                    w.Write(NoiseRate);
-                    w.Write(NoiseRate * 2);
-                    w.Write((short)2);
-                    w.Write((short)16);
-                    w.Write(Encoding.ASCII.GetBytes("data"));
-                    w.Write(NoiseSamples * 2);
-                    double low = 0, band = 0;
-                    for (int i = 0; i < NoiseSamples; i++)
-                    {
-                        double white = rnd.NextDouble() * 2 - 1;
-                        low += 0.08 * (white - low);
-                        band = 0.6 * band + 0.4 * (white - low);
-                        double crackle = rnd.NextDouble() < 0.002 ? (rnd.NextDouble() * 2 - 1) * 0.9 : 0;
-                        double edge = Math.Min(1.0, Math.Min(i, NoiseSamples - 1 - i) / 400.0);
-                        double v = Math.Max(-1, Math.Min(1, (band * 0.7 + low * 0.5) * edge + crackle));
-                        w.Write((short)(v * 12000));
-                    }
-                }
-                File.Move(temp, path, true);
-                return path;
-            }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-            {
-                Forget(temp);
-                return null;
-            }
-        }
-
-        private static void Forget(string file)
-        {
-            try
-            {
-                File.Delete(file);
-            }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-            {
-            }
-        }
-
         public void Dispose()
         {
             _disposed = true;
-            _music.Close();
-            _noise.Close();
+            _music.Dispose();
+            _noise.Dispose();
         }
     }
 }

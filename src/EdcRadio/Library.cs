@@ -176,6 +176,19 @@ namespace EdcRadio
             return null;
         }
 
+        public static TimeSpan Duration(string file)
+        {
+            var track = new Track { Path = file };
+            try
+            {
+                if (System.IO.Path.GetExtension(file).Equals(".flac", StringComparison.OrdinalIgnoreCase)) ReadFlac(file, track);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+            {
+            }
+            return track.Length;
+        }
+
         public static string Normalize(string s) =>
             new string((s ?? "").ToLowerInvariant().Replace("&", "and").Where(char.IsLetterOrDigit).ToArray());
 

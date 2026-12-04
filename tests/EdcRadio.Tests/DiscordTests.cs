@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -147,6 +149,22 @@ namespace EdcRadio.Tests
                 Assert.Equal("SET_ACTIVITY", doc.RootElement.GetProperty("cmd").GetString());
                 Assert.Equal(42, doc.RootElement.GetProperty("args").GetProperty("pid").GetInt32());
                 Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("args").GetProperty("activity").ValueKind);
+            }
+        }
+
+        [Fact]
+        public void APipeThatRefusesUsIsReportedAsDenied()
+        {
+            string prefix = Prefix();
+            var security = new PipeSecurity();
+            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+            using (NamedPipeServerStream server = NamedPipeServerStreamAcl.Create(prefix + "0", PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security))
+            {
+                var client = new Discord("123456789", prefix, gap: 50, retry: 200, idle: 60000);
+                client.Show(Song());
+                Assert.True(SpinWait.SpinUntil(() => client.Denied, 5000));
+                Assert.False(client.Connected);
+                client.Dispose();
             }
         }
 
