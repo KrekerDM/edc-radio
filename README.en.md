@@ -97,6 +97,12 @@ shows the title from the tags, or the file name when there are no tags. When
 Discord is not running or was restarted, the player tries to connect every
 20 seconds and does nothing else.
 
+If Discord runs as administrator, Windows keeps programs without those rights
+away from it, and the status does not show. The player then shows "no access
+to Discord" in the status line. This happens
+when Discord starts through a delayed startup tool or has "Run this program as
+an administrator" ticked. Close Discord and open it the usual way.
+
 ## Steam soundtrack or your folder
 
 The program contains no music. It takes music from three places and looks
@@ -155,15 +161,26 @@ Download `EdcRadio.exe` from [releases](../../releases/latest) and run it. You
 need Windows 10 or 11, 64-bit. The .NET runtime is inside the exe, so there is
 nothing else to install.
 
+The player does not need Windows Media Player. FLAC, MP3, M4A and WMA are
+decoded by Windows Media Foundation, WAV is read by the player itself, and the
+sound goes out through WASAPI. So it plays on Windows builds where Media Player
+was removed. Without a sound device the broadcast goes on silently, and the
+player picks up speakers or headphones 2 seconds after they appear. When you
+change the default device, the sound moves to the new one.
+
 Settings live in `%APPDATA%\EdcRadio\settings.json`. They hold the folder,
 frequency, volume, language, scale, glow, mini mode, always on top, the overlay
 with its background, mini mode and clicks, the tray icon, the Discord status,
 the tape with its
 track and the window position. The player saves them right after a change in
 the settings and on exit. You can edit the file by hand, and `//` comments or
-trailing commas do not break it. The player writes the static sound to
-`%TEMP%\edc-radio-static-2.wav`, a 172 KB file, and writes it again if the
-file is damaged.
+trailing commas do not break it. The player builds the static in memory at
+startup and does not write it to disk.
+
+The player writes to the log `%APPDATA%\EdcRadio\log.txt` its startup, how
+many tracks it found and how long that took, which file did not open and why,
+and the link to Discord and to the sound device. When the log grows past 256 KB, it
+moves to `log.old.txt`.
 
 ## Keys and mouse
 
@@ -198,7 +215,13 @@ on top and quit. Starting the exe again also brings a hidden window back.
 
 - **A damaged or deleted track.** The status line shows "could not open" with
   the file name, and the station plays the next track. If none of the station's
-  tracks open, the player tries again after 10 seconds.
+  tracks open, the player tries again after 10 seconds. The reason goes to
+  `log.txt`.
+- **No Discord status.** If the player shows "no access to Discord", Discord
+  runs as administrator. Restart Discord the usual way, without administrator
+  rights.
+- **No sound and "no sound device" in the status line.** Plug in speakers or
+  headphones. The broadcast kept going, and the sound comes back on its own.
 - **The player crashes.** It shows a message and writes a report to
   `%APPDATA%\EdcRadio\crash.log` with the date, the version, the Windows
   version and the error text. The settings are saved first.
@@ -206,8 +229,8 @@ on top and quit. Starting the exe again also brings a hidden window back.
   keeps the old file next to it as `settings.json.bad`.
 
 You can report a bug in [Issues](../../issues/new/choose). The "Bug" form asks
-for the version, Windows, where the music comes from and what you did. If
-there is a `crash.log`, attach it.
+for the version, Windows, where the music comes from and what you did. Attach
+`log.txt`, and `crash.log` if there is one.
 
 ## Building the exe
 
@@ -215,8 +238,8 @@ there is a `crash.log`, attach it.
 dotnet publish src\EdcRadio\EdcRadio.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
 ```
 
-The result is `publish\EdcRadio.exe`, 66 MB. A 270 KB file that needs the
-.NET 8 Desktop Runtime comes from another command.
+The result is `publish\EdcRadio.exe`, 47 MB. A smaller file that needs the
+.NET 10 Desktop Runtime comes from another command.
 
 ```powershell
 dotnet publish src\EdcRadio\EdcRadio.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -o publish
@@ -249,6 +272,7 @@ src/EdcRadio/
   Program.cs     startup, a second launch raises the open window
   MainForm.cs    window, mini mode, overlay, settings, keys, tray
   Radio.cs       broadcast, tape, sleep, static and crackle
+  Player.cs      sound: reading files, WASAPI output, device changes
   Stations.cs    stations and the broadcast clock
   Library.cs     tracks from folders, FLAC and tags, Steam
   Scene.cs       the scene at the bottom and the weather
@@ -261,6 +285,7 @@ src/EdcRadio/
   Text.cs        Russian and English strings
   Settings.cs    settings.json
   Discord.cs     the Discord status over the local channel
+  Log.cs         the log.txt journal
   Sprites.cs     sprite places, written by tools/make_sprites.py
   Assets/        built-in sprites and icon
 tests/EdcRadio.Tests/  xUnit tests
@@ -284,8 +309,11 @@ gets its own transparency, so in the overlay the halo stays soft on top of the
 game. The lines themselves stay sharp.
 
 **Broadcast.** Each track length comes from the FLAC header, or from the file
-properties in Windows for other formats. When a track ends, the player checks
-the clock again and plays whatever is on air at that moment.
+properties in Windows for other formats. When you tune to a station, the player
+decodes the track up to the right spot, so the song plays from the same second
+as the broadcast. On the test computer a station comes in within 0.2 seconds.
+When a track ends, the player checks the clock again and plays whatever is on
+air at that moment.
 
 ## What the program does not do
 
@@ -298,6 +326,9 @@ the clock again and plays whatever is on air at that moment.
   they are not part of the soundtrack.
 - The overlay does not show over games in exclusive fullscreen. It works with
   windowed and borderless games.
+- Tags and lengths of MP3, M4A and WMA come from Windows at about 15 ms per
+  file, so a folder of 2000 such files takes about half a minute to load. The
+  window keeps working meanwhile, and FLAC is read by the player itself, fast.
 - Media keys work only while the window is active. The track does not show in
   the Windows volume flyout.
 - It runs on Windows only.
@@ -308,7 +339,9 @@ the clock again and plays whatever is on air at that moment.
 
 ## Who owns what
 
-The code is under the MIT license, see [LICENSE](LICENSE).
+The code is under the MIT license, see [LICENSE](LICENSE). The sound goes
+through the NAudio library. Its MIT license and the .NET runtime license are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 The music belongs to Sohaoying and pr0te. Easy Delivery Co., its fonts, icons
 and names belong to its author. The player only reads them from a computer

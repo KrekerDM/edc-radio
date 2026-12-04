@@ -1,3 +1,80 @@
+# v1.2.0
+
+Проверка на ошибки и стресс-тест.
+
+- **Звук без Windows Media Player.** Раньше плеер играл через Media Player, и
+  на сборках Windows, где его удалили, каждый трек писал «файл не открылся».
+  Теперь FLAC, MP3, M4A и WMA декодирует Media Foundation из Windows через
+  библиотеку NAudio, WAV плеер читает сам, а звук идёт через WASAPI.
+- **Станция звучит с нужной секунды.** Перемотка Media Foundation во FLAC
+  промахивалась на несколько секунд, а до первого чтения не срабатывала вовсе.
+  Теперь плеер декодирует трек до места в эфире. На тестовом компьютере
+  станция включается за 0,2 секунды.
+- **Начало песни не обрезается.** Каждая смена трека запаздывает на доли
+  секунды, и раньше, когда опоздание набиралось до секунды, следующая песня
+  начиналась без первой секунды. Теперь плеер догоняет эфир, только если
+  отстал от него на 5 секунд, например после сна компьютера.
+- **Статус в Discord.** Если Discord запущен от имени администратора, Windows
+  не пускает к нему плеер. Раньше статус пропадал без объяснений, теперь плеер
+  пишет об этом в строке состояния.
+- **Звуковое устройство.** Звук переходит на новое устройство по умолчанию,
+  например на наушники. Без устройства эфир идёт без звука и зазвучит, когда
+  устройство появится.
+- **Журнал `%APPDATA%\EdcRadio\log.txt`** с запуском, найденными треками,
+  файлами, которые не открылись, и причиной, связью с Discord и со звуком. Его
+  можно приложить к сообщению об ошибке.
+- **Второй запуск**, когда плеер уже открыт от имени администратора,
+  объясняет, что делать, а не закрывается молча.
+- **Шум эфира** плеер собирает в памяти, временный файл в `%TEMP%` больше не
+  нужен.
+- **exe весит 47 МБ** вместо 63 и собран на .NET 10 с поддержкой до ноября
+  2028 года. Поддержка .NET 8 закончилась в ноябре 2026.
+
+**Чем проверено.** 79 юнит-тестов. Стресс-тест: 3891 случайное действие
+с плеерами и 336 смен звукового устройства без ошибок, 480 плееров подряд без
+роста памяти, потоков и дескрипторов, 98 переключений станций, папка из 2600
+странных файлов и 1368 действий в окне без утечек.
+
+---
+
+## English
+
+A bug hunt and a stress test.
+
+- **Sound without Windows Media Player.** The player used to play through
+  Media Player, so on Windows builds where it was removed every track said
+  "could not open". Now FLAC, MP3, M4A and WMA are decoded by Windows Media
+  Foundation through the NAudio library, WAV is read by the player itself, and
+  the sound goes out through WASAPI.
+- **A station plays from the right second.** Media Foundation's seek in FLAC
+  missed by several seconds and did nothing before the first read. Now the
+  player decodes the track up to the spot on air. On the test computer a
+  station comes in within 0.2 seconds.
+- **Song starts are no longer cut.** Each track change runs a fraction of a
+  second late, and once that added up to a second, the next song used to start
+  a second in. Now the player catches up with the broadcast only once it is
+  5 seconds behind, for example after the computer slept.
+- **Discord status.** If Discord runs as administrator, Windows keeps the
+  player away from it. The status used to vanish without a word; now the
+  player says so in the status line.
+- **Sound device.** The sound moves to the new default device, for example to
+  headphones. Without a device the broadcast goes on silently and is heard
+  again once a device appears.
+- **A log in `%APPDATA%\EdcRadio\log.txt`** with startup, the tracks found,
+  files that did not open and why, and the link to Discord and to the sound.
+  You can attach it to a bug report.
+- **A second launch** while the player already runs as administrator explains
+  what to do instead of closing silently.
+- **The static** is built in memory, so the temporary file in `%TEMP%` is no
+  longer needed.
+- **The exe is 47 MB** instead of 63 and is built on .NET 10, supported until
+  November 2028. .NET 8 support ended in November 2026.
+
+**How it was checked.** 79 unit tests. Stress test: 3891 random player
+actions and 336 sound device changes without an error, 480 players in a row
+with no growth in memory, threads or handles, 98 station changes, a folder of
+2600 odd files and 1368 window actions without leaks.
+
 # v1.1.0
 
 - **Статус в Discord.** Если Discord запущен, в профиле видно «Слушает EDC
